@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Inside the Transformer: An Interactive Attention Explorer</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/vendor/plotly.min.js"></script>
+</head>
+<body>
+  <div class="page-shell">
+    <!-- Top Introduction -->
+    <header class="hero-header">
+      <div class="intro-block">
+        <p class="eyebrow">Local Educational Transformer Lab &middot; CPU Inference</p>
+        <h1 class="hero-title">
+          Inside the Transformer:
+          <span class="title-accent">An Interactive Attention Explorer</span>
+        </h1>
+        <p class="hero-subtitle">
+          Trace scaled dot-product self-attention step by step on tiny deterministic vectors, tokenize full
+          sentences or paragraphs with a real WordPiece tokenizer, and inspect attention inside
+          <code>distilbert/distilbert-base-uncased</code> locally on your machine.
+        </p>
+        <div class="badge-row" aria-label="Environment status">
+          <span class="status-badge status-badge--mint" id="privacy-pill">
+            <span class="badge-dot" aria-hidden="true"></span>
+            Local-only &middot; Text never leaves this machine
+          </span>
+          <span class="status-badge status-badge--neutral" id="model-status-pill">
+            <span class="badge-dot" aria-hidden="true"></span>
+            Model: Checking status...
+          </span>
+        </div>
+      </div>
+
+      <!-- Segmented Mode Control -->
+      <div class="mode-switcher-wrap">
+        <div class="segmented-control" role="tablist" aria-label="Explorer Modes">
+          <button
+            id="tab-btn-sandbox"
+            class="seg-btn is-active"
+            role="tab"
+            aria-selected="true"
+            aria-controls="panel-sandbox"
+            data-tab="sandbox"
+            type="button"
+          >
+            <span class="seg-tag">Mode 1</span>
+            <span>Self-Attention Sandbox</span>
+          </button>
+          <button
+            id="tab-btn-model"
+            class="seg-btn"
+            role="tab"
+            aria-selected="false"
+            aria-controls="panel-model"
+            data-tab="model"
+            type="button"
+          >
+            <span class="seg-tag">Mode 2</span>
+            <span>Real Model Explorer</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Quick Guide -->
+    <section class="guide-section" aria-label="Quick Plain-Language Guide">
+      <div class="section-label-row">
+        <h2 class="section-kicker">Quick Guide</h2>
+        <span class="section-subkicker">Core concepts in plain language</span>
+      </div>
+      <div class="concept-grid">
+        <article class="concept-card">
+          <h3>What is a token?</h3>
+          <p>
+            Transformers split text into vocabulary pieces called tokens. Common words stay whole
+            (<code>cat</code>), while rare or long words split into subwords (<code>un</code> +
+            <code>##for</code> + <code>##get</code>), plus special markers like <code>[CLS]</code> and <code>[SEP]</code>.
+          </p>
+        </article>
+        <article class="concept-card">
+          <h3>Query, Key &amp; Value</h3>
+          <p>
+            Each token projects into a <strong>Query</strong> (what context it seeks), a <strong>Key</strong>
+            (what signal it offers), and a <strong>Value</strong> (the content passed forward when attended).
+          </p>
+        </article>
+        <article class="concept-card">
+          <h3>Reading the heatmap</h3>
+          <p>
+            <strong>Rows</strong> are tokens <em>giving</em> attention (Queries); <strong>columns</strong> are tokens
+            <em>receiving</em> attention (Keys). Each row sums to <code>1.00</code> (100%).
+          </p>
+        </article>
+        <article class="concept-card">
+          <h3>Sandbox vs. Real Model</h3>
+          <p>
+            The Sandbox computes 1 head on 4D toy vectors. DistilBERT stacks <strong>6 layers &times; 12 heads</strong>
+            (72 maps) over 768D vectors learned during pretraining.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <main>
+      <!-- ==================== MODE 1: SANDBOX ==================== -->
+      <section id="panel-sandbox" class="tab-panel is-active" role="tabpanel" aria-labelledby="tab-btn-sandbox">
+        <div class="callout callout--math">
+          <div class="callout-badge">Example Math Note</div>
+          <p>
+            All vectors, fixed projection matrices (<code>W_Q</code>, <code>W_K</code>, <code>W_V</code>), and sharpness
+            controls below are tiny deterministic example calculations designed to teach the self-attention equations—they
+            are <strong>not</strong> learned weights from the pretrained DistilBERT model.
+          </p>
+        </div>
+
+        <!-- Sandbox Controls Panel -->
+        <section class="surface-panel">
+          <div class="panel-header">
+            <div>
+              <h2>Sandbox Inputs &amp; Sharpness</h2>
+              <p class="panel-subtitle">Enter 3 or 4 short tokens directly, or tokenize a sentence below and pass a 3–4 token slice into the math.</p>
+            </div>
+          </div>
+
+          <div class="control-grid">
+            <div class="control-block">
+              <label for="sandbox-tokens-input" class="field-label">
+                Active Sandbox Tokens (3 or 4 tokens, space- or comma-separated)
+              </label>
+              <div class="input-row">
+                <input
+                  id="sandbox-tokens-input"
+                  type="text"
+                  class="text-input"
+                  value="cat sat mat"
+                  maxlength="120"
+                  placeholder="e.g. cat sat mat"
+                >
+                <button id="sandbox-run-btn" class="btn btn-primary" type="button">Calculate</button>
+              </div>
+              <div class="preset-row" id="sandbox-presets" aria-label="Sandbox presets"></div>
+            </div>
+
+            <div class="control-block control-block--raised">
+              <div class="slider-header">
+                <label for="sharpness-slider" class="field-label">Attention Sharpness</label>
+                <span class="value-badge" id="sharpness-value">1.00x (Standard)</span>
+              </div>
+              <input
+                id="sharpness-slider"
+                type="range"
+                min="0.25"
+                max="3.00"
+                step="0.05"
+                value="1.00"
+              >
+              <p class="field-hint">
+                Lower (&lt; 1.00x) spreads weight evenly; higher (&gt; 1.00x) concentrates weight on the top-scoring key.
+                At <code>1.00x</code>, logits equal standard <code>QK^T / &radic;d_k</code>.
+              </p>
+            </div>
+          </div>
+
+          <!-- Optional Sentence/Paragraph -> Sandbox Tokenizer Bridge -->
+          <details class="subpanel-disclosure" id="sandbox-tokenizer-bridge">
+            <summary>Optional: Tokenize a full sentence or paragraph first and send 3–4 tokens to the Sandbox</summary>
+            <div class="bridge-body">
+              <label for="sandbox-para-input" class="field-label">Sentence or paragraph (tokenized locally with DistilBERT WordPiece)</label>
+              <textarea
+                id="sandbox-para-input"
+                class="textarea-input"
+                rows="3"
+                placeholder="Type or paste a sentence or paragraph, e.g.: The quick brown fox unforgettably jumped over the lazy dog."
+              >The cat sat quietly on the warm mat.</textarea>
+              <div class="bridge-actions">
+                <button id="sandbox-tokenize-btn" class="btn btn-secondary" type="button">Tokenize Text</button>
+                <label class="inline-field" for="sandbox-slice-start">
+                  <span>Start at token #</span>
+                  <select id="sandbox-slice-start" class="select-input select-input--compact"></select>
+                </label>
+                <label class="inline-field" for="sandbox-slice-len">
+                  <span>Count</span>
+                  <select id="sandbox-slice-len" class="select-input select-input--compact">
+                    <option value="3" selected>3 tokens</option>
+                    <option value="4">4 tokens</option>
+                  </select>
+                </label>
+                <button id="sandbox-apply-slice-btn" class="btn btn-primary" type="button" disabled>Use Slice in Sandbox</button>
+              </div>
+              <div id="sandbox-bridge-error" class="alert alert-error is-hidden" role="alert"></div>
+              <div id="sandbox-bridge-preview" class="bridge-preview is-hidden">
+                <div class="text-highlight-box" id="sandbox-bridge-text"></div>
+                <div class="token-strip" id="sandbox-bridge-tokens"></div>
+              </div>
+            </div>
+          </details>
+
+          <div id="sandbox-error" class="alert alert-error is-hidden" role="alert"></div>
+        </section>
+
+        <div id="sandbox-loading" class="loading-box is-hidden">
+          <div class="spinner" aria-hidden="true"></div>
+          <span>Computing sandbox attention steps...</span>
+        </div>
+
+        <!-- Sandbox Results -->
+        <div id="sandbox-results" class="sandbox-steps">
+          <section class="surface-panel step-card">
+            <div class="step-header">
+              <span class="step-num">Step 1</span>
+              <div>
+                <h2>Token Vectors (<code>X</code>) &amp; Synchronized Token Focus</h2>
+                <p class="step-desc">
+                  Each token maps deterministically to a 4-number toy vector. Click any token pill below to highlight its
+                  row across Q, K, V, scores, heatmap, and weighted outputs.
+                </p>
+              </div>
+            </div>
+            <div id="sandbox-token-pills" class="token-strip token-strip--spaced"></div>
+            <div id="step1-table" class="table-wrap"></div>
+          </section>
+
+          <section class="surface-panel step-card">
+            <div class="step-header">
+              <span class="step-num">Step 2</span>
+              <div>
+                <h2>Query (<code>Q</code>), Key (<code>K</code>), and Value (<code>V</code>) Vectors</h2>
+                <p class="step-desc">
+                  Multiply <code>X</code> by three fixed 4&times;3 projection matrices:
+                  <code>Q = XW_Q</code>, <code>K = XW_K</code>, <code>V = XW_V</code> (<code>d_k = 3</code>).
+                </p>
+              </div>
+            </div>
+            <div class="qkv-grid" id="step2-qkv"></div>
+            <details class="subpanel-disclosure">
+              <summary>Inspect fixed projection matrices (<code>W_Q</code>, <code>W_K</code>, <code>W_V</code>)</summary>
+              <div class="qkv-grid" id="step2-matrices"></div>
+            </details>
+          </section>
+
+          <section class="surface-panel step-card">
+            <div class="step-header">
+              <span class="step-num">Step 3</span>
+              <div>
+                <h2>Query-Key Scores &amp; Scaling (<code>QK^T / &radic;d_k</code>)</h2>
+                <p class="step-desc" id="step3-formula-note">
+                  Dot products measure compatibility between each Query row and Key column, divided by <code>&radic;3 &approx; 1.7321</code>.
+                </p>
+              </div>
+            </div>
+            <div class="scores-grid" id="step3-scores"></div>
+          </section>
+
+          <section class="surface-panel step-card">
+            <div class="step-header">
+              <span class="step-num">Step 4</span>
+              <div>
+                <h2>Softmax Attention Weights Heatmap</h2>
+                <p class="step-desc">
+                  Softmax converts scaled scores into weights summing to <code>1.00</code> per row. Hover any cell for exact percentages.
+                </p>
+              </div>
+            </div>
+            <div class="heatmap-split">
+              <div id="sandbox-heatmap" class="plotly-box"></div>
+              <div id="step4-matrix" class="table-wrap"></div>
+            </div>
+          </section>
+
+          <section class="surface-panel step-card">
+            <div class="step-header">
+              <span class="step-num">Step 5</span>
+              <div>
+                <h2>Weighted Value Vectors (<code>Output = A &middot; V</code>)</h2>
+                <p class="step-desc">
+                  Each token blends every token's Value vector using its attention weights, producing a context-aware output vector.
+                </p>
+              </div>
+            </div>
+            <div id="step5-outputs" class="table-wrap"></div>
+            <div id="step5-breakdown" class="breakdown-grid"></div>
+          </section>
+        </div>
+      </section>
+
+      <!-- ==================== MODE 2: REAL MODEL EXPLORER ==================== -->
+      <section id="panel-model" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-model">
+        <div class="callout callout--caution">
+          <div class="callout-badge">Interpretation Note</div>
+          <p>
+            Attention maps show how <code>distilbert/distilbert-base-uncased</code> distributes weights across tokens,
+            layers, and heads. They are useful for inspecting token interactions, but they are <strong>not</strong> a
+            complete explanation of why the model made a prediction.
+          </p>
+        </div>
+
+        <!-- Input & Tokenization Controls -->
+        <section class="surface-panel">
+          <div class="panel-header">
+            <div>
+              <h2>Sentence or Paragraph Input</h2>
+              <p class="panel-subtitle">
+                Enter a sentence or multi-sentence paragraph. Preview WordPiece tokenization first or click
+                <strong>Analyze Attention</strong> to run local CPU inference.
+              </p>
+            </div>
+            <div class="input-metrics">
+              <span class="metric-pill" id="model-char-counter">0 chars</span>
+              <span class="metric-pill" id="model-tok-counter">Tokens: not yet checked</span>
+            </div>
+          </div>
+
+          <textarea
+            id="model-text-input"
+            class="textarea-input"
+            rows="4"
+            placeholder="Enter a sentence or full paragraph. Optionally include one [MASK] token (e.g., The capital of France is [MASK].)."
+          >The cat did not cross the street because it was too tired.</textarea>
+
+          <div class="action-bar">
+            <div class="action-bar-left">
+              <button id="model-tokenize-btn" class="btn btn-secondary" type="button">1. Preview Tokens</button>
+              <button id="model-analyze-btn" class="btn btn-primary" type="button">2. Analyze Attention</button>
+            </div>
+            <label class="inline-field" for="chunk-overlap-select">
+              <span>Chunk overlap (for &gt;512 tokens)</span>
+              <select id="chunk-overlap-select" class="select-input select-input--compact">
+                <option value="32">32 tokens</option>
+                <option value="64" selected>64 tokens</option>
+                <option value="128">128 tokens</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="preset-row" id="model-examples" aria-label="Example sentences"></div>
+          <p class="field-hint" id="model-example-note"></p>
+
+          <!-- Long Input Explicit Warning / Choice Banner -->
+          <div id="model-long-warning" class="callout callout--caution is-hidden" role="region" aria-label="Long input handling">
+            <div class="callout-badge">Input Exceeds Model Limit</div>
+            <div class="long-warning-body">
+              <p id="model-long-warning-text"></p>
+              <p class="field-hint" id="model-chunk-preview-summary"></p>
+              <div class="action-bar-left">
+                <button id="btn-run-chunks" class="btn btn-primary" type="button">Process Overlapping Chunks</button>
+                <button id="btn-run-truncate" class="btn btn-secondary" type="button">Truncate to First 512 Tokens</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="model-error" class="alert alert-error is-hidden" role="alert"></div>
+        </section>
+
+        <!-- Empty & Loading States -->
+        <div id="model-empty" class="surface-panel empty-state is-hidden">
+          <h3>Ready to tokenize and inspect real transformer attention</h3>
+          <p>
+            Click <strong>1. Preview Tokens</strong> to inspect WordPiece tokenization and sentence boundaries, or click
+            <strong>2. Analyze Attention</strong> to run <code>distilbert/distilbert-base-uncased</code> locally on CPU.
+          </p>
+        </div>
+
+        <div id="model-loading" class="loading-box is-hidden">
+          <div class="spinner" aria-hidden="true"></div>
+          <div>
+            <strong>Running DistilBERT locally on CPU...</strong>
+            <p class="field-hint">
+              Weights load from your local cache once (~260 MB on first-ever download) and stay cached in memory.
+            </p>
+          </div>
+        </div>
+
+        <!-- Tokenization & Text Sync Inspector (shown on Preview OR Analyze) -->
+        <section id="model-token-inspector" class="surface-panel is-hidden">
+          <div class="section-head">
+            <div>
+              <h2>Tokenization &amp; Synchronized Text View</h2>
+              <p class="step-desc">
+                Select any token below to highlight its exact span in the text and focus its row in the attention views.
+                Sentence boundaries (<code>S1</code>, <code>S2</code>, ...) are shown for readability without altering tokenization.
+              </p>
+            </div>
+            <div class="legend-row">
+              <span class="tok-legend tok-legend--special">Special</span>
+              <span class="tok-legend tok-legend--mask">[MASK]</span>
+              <span class="tok-legend tok-legend--subword">Subword (##)</span>
+              <span class="tok-legend tok-legend--word">Word</span>
+            </div>
+          </div>
+
+          <!-- Chunk Switcher (only visible when overlapping chunks are active) -->
+          <div id="chunk-bar" class="chunk-bar is-hidden">
+            <div class="callout callout--violet">
+              <div class="callout-badge">Overlapping Chunks</div>
+              <p id="chunk-banner-text"></p>
+            </div>
+            <div id="chunk-tabs" class="preset-row"></div>
+          </div>
+
+          <div id="truncation-notice" class="callout callout--caution is-hidden">
+            <div class="callout-badge">Truncated View</div>
+            <p id="truncation-notice-text"></p>
+          </div>
+
+          <!-- Highlighted Source Text with Sentence Boundaries -->
+          <div class="raised-box">
+            <div class="raised-box-head">
+              <span class="field-label">Input Text with Sentence Boundaries &amp; Active Token Highlight</span>
+              <span class="meta-chip" id="selected-token-readout">Selected: none</span>
+            </div>
+            <div id="model-highlighted-text" class="text-highlight-box"></div>
+          </div>
+
+          <!-- Paginated Token Strip -->
+          <div class="token-pager-bar">
+            <span class="field-hint" id="token-page-info">Showing tokens</span>
+            <div class="pager-buttons" id="token-pager-controls">
+              <button type="button" class="btn btn-small" id="tok-prev-page">Prev Page</button>
+              <button type="button" class="btn btn-small" id="tok-next-page">Next Page</button>
+            </div>
+          </div>
+          <div id="token-strip" class="token-strip"></div>
+        </section>
+
+        <!-- Step-Through Learning View (Explicitly Separate from Model Computation) -->
+        <section id="model-step-through" class="surface-panel is-hidden">
+          <div class="section-head">
+            <div>
+              <h2>Step-Through Token Reveal (Learning View)</h2>
+              <p class="step-desc">
+                Reveal tokens one by one in sequence order to study tokenization and attention targets step by step.
+              </p>
+            </div>
+            <span class="status-badge status-badge--violet">
+              Separate from Model Computation &middot; Transformer runs all tokens in parallel
+            </span>
+          </div>
+
+          <div class="step-controls">
+            <button type="button" class="btn btn-small" id="step-reset-btn">Reset</button>
+            <button type="button" class="btn btn-small" id="step-prev-btn">Prev</button>
+            <button type="button" class="btn btn-secondary btn-small" id="step-play-btn">Play</button>
+            <button type="button" class="btn btn-small" id="step-next-btn">Next</button>
+            <button type="button" class="btn btn-small" id="step-all-btn">Reveal All</button>
+            <span class="meta-chip" id="step-progress-label">Token 0 of 0</span>
+          </div>
+
+          <div id="step-reveal-strip" class="token-strip token-strip--spaced"></div>
+          <div id="step-current-detail" class="raised-box raised-box--compact"></div>
+        </section>
+
+        <!-- Real Model Attention & Predictions Results -->
+        <div id="model-results" class="model-results is-hidden">
+          <!-- Architecture Diagram -->
+          <section class="surface-panel">
+            <div class="section-head">
+              <div>
+                <h2>Transformer Pipeline &amp; Layer Focus</h2>
+                <p class="step-desc">
+                  Each layer refines all token vectors in parallel via multi-head self-attention. Click a layer to inspect it.
+                </p>
+              </div>
+              <div class="meta-chips" id="model-meta-chips"></div>
+            </div>
+            <div id="architecture-diagram" class="arch-diagram" aria-label="Transformer architecture flow"></div>
+          </section>
+
+          <!-- Layer / Head / Query Token Visualization Panel -->
+          <section class="surface-panel">
+            <div class="selector-bar">
+              <div class="selector-group">
+                <label for="layer-select" class="field-label">Transformer Layer</label>
+                <select id="layer-select" class="select-input"></select>
+              </div>
+              <div class="selector-group">
+                <label for="head-select" class="field-label">Attention Head</label>
+                <select id="head-select" class="select-input"></select>
+              </div>
+              <div class="selector-group selector-group--wide">
+                <label for="focus-token-select" class="field-label">Selected Query Token</label>
+                <select id="focus-token-select" class="select-input"></select>
+              </div>
+            </div>
+
+            <div class="viz-grid">
+              <!-- Heatmap Panel with Matrix Window Pagination for long inputs -->
+              <div class="viz-panel">
+                <div class="matrix-window-bar is-hidden" id="matrix-window-bar">
+                  <span class="field-hint" id="matrix-window-info">Matrix Window</span>
+                  <div class="pager-buttons">
+                    <button type="button" class="btn btn-small" id="mat-row-prev">Rows &uarr;</button>
+                    <button type="button" class="btn btn-small" id="mat-row-next">Rows &darr;</button>
+                    <button type="button" class="btn btn-small" id="mat-col-prev">Cols &larr;</button>
+                    <button type="button" class="btn btn-small" id="mat-col-next">Cols &rarr;</button>
+                  </div>
+                </div>
+                <div id="model-heatmap" class="plotly-box"></div>
+              </div>
+
+              <!-- Single Query Token Focus Panel -->
+              <div class="viz-panel">
+                <div id="model-focus-chart" class="plotly-box"></div>
+                <div class="token-pager-bar">
+                  <span class="field-hint" id="focus-table-info">Top attention targets</span>
+                  <div class="pager-buttons is-hidden" id="focus-table-pager">
+                    <button type="button" class="btn btn-small" id="focus-table-prev">Prev 25</button>
+                    <button type="button" class="btn btn-small" id="focus-table-next">Next 25</button>
+                  </div>
+                </div>
+                <div id="model-focus-table" class="table-wrap table-wrap--scroll"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Masked Word Prediction -->
+          <section class="surface-panel" id="mask-prediction-card">
+            <div class="section-head">
+              <div>
+                <h2>Masked-Word Prediction (<code>[MASK]</code>)</h2>
+                <p class="step-desc" id="mask-explanation"></p>
+              </div>
+            </div>
+            <div id="mask-predictions-body"></div>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
