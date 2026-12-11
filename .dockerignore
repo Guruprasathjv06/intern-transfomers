@@ -1,0 +1,14 @@
+.git
+.gitignore
+__pycache__
+*.pyc
+.pytest_cache
+.venv
+venv
+env
+tests
+*.log
+README.md
+PROJECT_REPORT.md
+PRESENTATION_NOTES.md
+pulse_incident_radar

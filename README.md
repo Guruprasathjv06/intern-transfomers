@@ -97,3 +97,10 @@ An educational, locally runnable web application that teaches how transformer se
 ```powershell
 python -m pytest -v
 ```
+
+## Cloud Deployment (Render or Railway)
+
+The repository includes [`Dockerfile`](Dockerfile), [`.dockerignore`](.dockerignore), and [`render.yaml`](render.yaml) configured for CPU-only PyTorch (`distilbert/distilbert-base-uncased` pre-cached at build time) and dynamic `$PORT` binding (`0.0.0.0:${PORT:-8000}`).
+
+- **Render (Blueprint / Docker):** Connect `https://github.com/Guruprasathjv06/intern-transfomers` as a **Blueprint** or **Web Service (Docker)** with health check `/api/health`. Note that PyTorch + DistilBERT requires at least ~1 GB RAM (Render's 512 MB Free plan will run Mode 1 Sandbox, while Mode 2 DistilBERT requires a >=1–2 GB plan such as Render Starter/Standard).
+- **Railway:** Create a **New Project → Deploy from GitHub repo**, select `Guruprasathjv06/intern-transfomers`, and Railway will build directly from `Dockerfile` and expose `$PORT`.
